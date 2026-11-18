@@ -783,21 +783,35 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
     private createDraggedCopy = (target: HTMLElement): HTMLElement => {
         const copy = target.cloneNode(true) as HTMLElement;
 
-        //duplicate ids would break labels, aria and css selectors
-        copy.removeAttribute('id');
-        copy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+        //duplicate ids would break labels, aria and css selectors,
+        //a checked radio in the copy would uncheck the original radio of the same group when the copy is added to the document
+        for (const el of [copy, ...copy.querySelectorAll('[id], [name]')]) {
+            el.removeAttribute('id');
+            el.removeAttribute('name');
+        }
 
         //the copy must never be found as a list item
         copy.removeAttribute(this.listItemAttribute);
 
-        //a checked radio in the copy would uncheck the original radio of the same group when the copy is added to the document
-        copy.querySelectorAll('[name]').forEach((el) => el.removeAttribute('name'));
-
         //cloneNode does not copy current values of form fields
-        const targetFields = target.querySelectorAll<HTMLInputElement>('input, textarea, select');
-        copy.querySelectorAll<HTMLInputElement>('input, textarea, select').forEach((field, i) => {
-            field.value = targetFields[i].value;
-            field.checked = targetFields[i].checked;
+        const targetFields = target.querySelectorAll<HTMLElement>('input, textarea, select');
+        copy.querySelectorAll<HTMLElement>('input, textarea, select').forEach((field, i) => {
+            const source = targetFields[i];
+
+            if (field instanceof HTMLInputElement && source instanceof HTMLInputElement) {
+                //value of a file input can't be set programmatically, the copy is visual only
+                if (field.type !== 'file') {
+                    field.value = source.value;
+                }
+                field.checked = source.checked;
+            } else if (field instanceof HTMLSelectElement && source instanceof HTMLSelectElement) {
+                //value would copy only the first selected option of a multiple select
+                Array.from(field.options).forEach((option, j) => {
+                    option.selected = source.options[j]?.selected ?? false;
+                });
+            } else if (field instanceof HTMLTextAreaElement && source instanceof HTMLTextAreaElement) {
+                field.value = source.value;
+            }
         });
 
         return copy;
