@@ -59,6 +59,13 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
     private previewElementList: HTMLElement | null;
     private previewElementOriginalList: HTMLElement | null;
     private enteredTarget: HTMLElement | null;
+    /**
+     * Last swap of the preview over a list item (Sortable-like swap hysteresis)
+     * direction: 1 = preview moved after the target, -1 = before
+     * distance: how far the target moved because of the swap (the "shadow" of the preview)
+     * pastHalf: the pointer already crossed the half of the target after the swap
+     */
+    private lastSwap: {target: HTMLElement; direction: number; distance: number; pastHalf: boolean} | null = null;
 
     private readonly draggedElementAttribute: string;
     private readonly rootAttribute: string;
@@ -155,6 +162,7 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
 
         this.sourceElement = null;
         this.enteredTarget = null;
+        this.lastSwap = null;
 
         //DATA ATTRIBUTES
         this.draggedElementAttribute = 'data-dragging';
@@ -435,17 +443,14 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
                         if (item.hasAttribute(this.listAttribute)) {
                             this.placeElementToList(previewElement, y, item);
                         } else {
-                            this.replaceElement(y, item, previewElement);
+                            this.swapWithTarget(y, item, previewElement);
                         }
-                        this.enteredTarget = previewElement;
 
                         this.emit('dragEnter', item);
                     } else {
-                        //DRAGOVER
-                        const {directionY, y: draggedY} = this.draggedElementPosition;
-
-                        if (!item.hasAttribute(this.listAttribute) && ((directionY === 1 && y < draggedY) || (directionY === -1 && y > draggedY))) {
-                            this.replaceElement(y, item, previewElement);
+                        //DRAGOVER - same target as before, swap only after crossing its half
+                        if (!item.hasAttribute(this.listAttribute) && this.shouldSwapOverSameTarget(y, item, previewElement)) {
+                            this.swapWithTarget(y, item, previewElement);
                         }
                     }
                 }
@@ -644,6 +649,99 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
 
             return;
         }
+    };
+
+    /**
+     * Swap the preview with the target and remember the swap for the next pointer moves over the same target
+     *
+     * @param y
+     * @param target
+     * @param previewElement
+     */
+    private swapWithTarget = (y: number, target: HTMLElement, previewElement: HTMLElement): void => {
+        const sameParent = target.parentNode === previewElement.parentNode;
+        //offsetTop ignores the FLIP transform, so it gives the final position right after the swap
+        const topBefore = target.offsetTop;
+
+        this.replaceElement(y, target, previewElement);
+
+        const distance = Math.abs(target.offsetTop - topBefore);
+
+        if (!sameParent || distance === 0) {
+            this.lastSwap = null;
+            return;
+        }
+
+        const direction = this.isPreviewBefore(target, previewElement) ? -1 : 1;
+
+        if (this.lastSwap?.target === target) {
+            //swap back over the same target - keep the state, only flip the direction
+            this.lastSwap.direction = direction;
+        } else {
+            this.lastSwap = {target, direction, distance, pastHalf: false};
+        }
+    };
+
+    /**
+     * Whether the preview should be swapped while the pointer stays on the same target (DRAGOVER)
+     *
+     * Right after the first swap the target moves under the pointer, so the half check alone would swap back immediately.
+     * Until the pointer crosses the half of the target in the swap direction, the preview is swapped back
+     * only when the pointer returns to the place the preview came from (the shadow). After that the half decides.
+     *
+     * @param y
+     * @param target
+     * @param previewElement
+     */
+    private shouldSwapOverSameTarget = (y: number, target: HTMLElement, previewElement: HTMLElement): boolean => {
+        const lastSwap = this.lastSwap;
+
+        if (!lastSwap || lastSwap.target !== target || lastSwap.pastHalf || target.parentNode !== previewElement.parentNode) {
+            return this.isPastHalfOfTarget(y, target, previewElement);
+        }
+
+        const rect = target.getBoundingClientRect();
+        const centerPoint = rect.y + rect.height / 2;
+
+        if (lastSwap.direction === 1 ? y > centerPoint : y < centerPoint) {
+            lastSwap.pastHalf = true;
+            return false;
+        }
+
+        //pointer back over the shadow of the preview
+        return lastSwap.direction === 1
+            ? y < rect.top + lastSwap.distance
+            : y > rect.bottom - lastSwap.distance;
+    };
+
+    /**
+     * Whether the preview is placed before the target in the DOM
+     *
+     * @param target
+     * @param previewElement
+     */
+    private isPreviewBefore = (target: HTMLElement, previewElement: HTMLElement): boolean => {
+        return (target.compareDocumentPosition(previewElement) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+    };
+
+    /**
+     * Whether the pointer crossed the half of the target towards the side opposite to the preview,
+     * i.e. a swap would actually move the preview to the other side of the target.
+     * Prevents swapping back and forth while the pointer stays on the same (long) target.
+     *
+     * @param y
+     * @param target
+     * @param previewElement
+     */
+    private isPastHalfOfTarget = (y: number, target: HTMLElement, previewElement: HTMLElement): boolean => {
+        //preview in a different list - leave the decision to replaceElement
+        if (target.parentNode !== previewElement.parentNode) {
+            return true;
+        }
+
+        const rect = target.getBoundingClientRect();
+        const centerPoint = rect.y + rect.height / 2;
+        return this.isPreviewBefore(target, previewElement) ? y > centerPoint : y < centerPoint;
     };
 
     /**
@@ -888,6 +986,7 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
         this.draggedElementOriginalIndex = null;
 
         this.enteredTarget = null;
+        this.lastSwap = null;
 
         this.previewElement = null;
         this.previewElementList = null;
