@@ -1,12 +1,4 @@
-import {Axis, AutoScrollerInterface, Direction, ScrollTarget} from './Interfaces';
-
-/**
- *
- * Auto scroller.
- *
- * Extension that ensures smooth scrolling of the screen and elements while dragging the element.
- *
- */
+import {Axis, AutoScrollerInterface, Direction, ScrollEdge, ScrollTarget} from './Interfaces';
 
 export class AutoScroller implements AutoScrollerInterface {
     private readonly scrollToPositionThreshold: number;
@@ -15,12 +7,6 @@ export class AutoScroller implements AutoScrollerInterface {
     private scrollAnimationState: number | null;
     private actualScrollTarget: ScrollTarget | null;
 
-    /**
-     * Constructor
-     *
-     * @param speed
-     * @param threshold
-     */
     constructor(speed: number = 100, threshold: number = 50) {
         this.scrollToPositionThreshold = threshold;
         this.scrollSpeed = speed;
@@ -29,16 +15,6 @@ export class AutoScroller implements AutoScrollerInterface {
         this.actualScrollTarget = null;
     }
 
-    /**
-     * Check if auto-scrolling is required based on the current position and thresholds,
-     * and trigger the auto-scroller if necessary.
-     *
-     * Viewport edges have priority, then edges of the nearest scrollable container under the pointer.
-     *
-     * @param x
-     * @param y
-     * @param el element under the pointer, if already known
-     */
     shouldEnableAutoScroller = (x: number, y: number, el: Element | null = document.elementFromPoint(x, y)): void => {
 
         if (el) {
@@ -52,18 +28,11 @@ export class AutoScroller implements AutoScrollerInterface {
         }
     };
 
-    /**
-     * Find the outermost scrollable element when the pointer is near the viewport edge
-     *
-     * @param x
-     * @param y
-     * @param el
-     */
-    getViewportScrollTarget = (x: number, y: number, el: Element): ScrollTarget | null => {
+    private getViewportScrollTarget = (x: number, y: number, el: Element): ScrollTarget | null => {
         const vw: number = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
         const vh: number = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0);
         const threshold = this.scrollToPositionThreshold;
-        const edges: Array<[Axis, Direction, boolean]> = [
+        const edges: ScrollEdge[] = [
             ['x', 'f', x > vw - threshold],
             ['x', 'b', x < threshold],
             ['y', 'b', y < threshold],
@@ -94,29 +63,20 @@ export class AutoScroller implements AutoScrollerInterface {
         return null;
     };
 
-    /**
-     * Find the nearest scrollable container whose edge is under the pointer
-     *
-     * @param x
-     * @param y
-     * @param el
-     */
-    getContainerScrollTarget = (x: number, y: number, el: Element): ScrollTarget | null => {
+    private getContainerScrollTarget = (x: number, y: number, el: Element): ScrollTarget | null => {
         const threshold = this.scrollToPositionThreshold;
         let currentElement: Element | null = el;
 
         while (currentElement) {
-            //root element edges are the viewport edges
             if (!this.isRootElement(currentElement)) {
                 const rect = currentElement.getBoundingClientRect();
 
-                //visible area without borders and scrollbars
                 const left = rect.left + currentElement.clientLeft;
                 const top = rect.top + currentElement.clientTop;
                 const right = left + currentElement.clientWidth;
                 const bottom = top + currentElement.clientHeight;
 
-                const edges: Array<[Axis, Direction, boolean]> = [
+                const edges: ScrollEdge[] = [
                     ['x', 'f', x > right - threshold && x <= right],
                     ['x', 'b', x < left + threshold && x >= left],
                     ['y', 'b', y < top + threshold && y >= top],
@@ -136,12 +96,7 @@ export class AutoScroller implements AutoScrollerInterface {
         return null;
     };
 
-    /**
-     * Start scrolling the target, restart only when the target has changed
-     *
-     * @param target
-     */
-    scrollTo = (target: ScrollTarget): void => {
+    private scrollTo = (target: ScrollTarget): void => {
         const actual = this.actualScrollTarget;
 
         if (actual && actual.axis === target.axis && actual.direction === target.direction && actual.element === target.element) {
@@ -153,16 +108,11 @@ export class AutoScroller implements AutoScrollerInterface {
         this.startScroller(target.axis, target.direction, target.element);
     };
 
-    /**
-     * Check if the document root (scrolled by the viewport)
-     *
-     * @param element
-     */
-    isRootElement = (element: Element): boolean => {
+    private isRootElement = (element: Element): boolean => {
         return element === document.documentElement || element === document.body || element === document.scrollingElement;
     };
 
-    isScrollable = (axis: Axis, element: Element): boolean => {
+    private isScrollable = (axis: Axis, element: Element): boolean => {
         const hasOverflow = axis === 'x' ? element.scrollWidth > element.clientWidth : element.scrollHeight > element.clientHeight;
 
         if (!hasOverflow) {
@@ -171,7 +121,6 @@ export class AutoScroller implements AutoScrollerInterface {
 
         const overflow = axis === 'x' ? getComputedStyle(element).overflowX : getComputedStyle(element).overflowY;
 
-        //root is scrolled by the viewport even with overflow: visible
         if (this.isRootElement(element)) {
             return overflow !== 'hidden' && overflow !== 'clip';
         }
@@ -179,7 +128,7 @@ export class AutoScroller implements AutoScrollerInterface {
         return overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay';
     };
 
-    isScrolledToEnd = (axis: Axis, direction: Direction, element: Element, tolerance = 2): boolean => {
+    private isScrolledToEnd = (axis: Axis, direction: Direction, element: Element, tolerance = 2): boolean => {
         if (axis === 'x') {
             if (direction === 'f') {
                 return Math.abs(element.scrollWidth - element.scrollLeft - element.clientWidth) <= tolerance;
@@ -195,18 +144,14 @@ export class AutoScroller implements AutoScrollerInterface {
         }
     };
 
-    /**
-     * calculate distance and start scrolling
-     *
-     * @param axis
-     * @param direction
-     * @param scrollableElement
-     * @param distance
-     */
-
-    startScroller = (axis: Axis, direction: Direction, scrollableElement: Element, distance: number = 0): void => {
+    private startScroller = (axis: Axis, direction: Direction, scrollableElement: Element, distance: number = 0): void => {
         if (this.scrollAnimationState === null) {
             this.scrollAnimationState = requestAnimationFrame((timestamp) => {
+                if (this.isScrolledToEnd(axis, direction, scrollableElement)) {
+                    this.stopScroller();
+                    return;
+                }
+
                 if (!this.startTime) {
                     this.startTime = timestamp;
                 }
@@ -234,9 +179,6 @@ export class AutoScroller implements AutoScrollerInterface {
         }
     };
 
-    /**
-     * stop scroller
-     */
     stopScroller = (): void => {
         if (this.scrollAnimationState) {
             cancelAnimationFrame(this.scrollAnimationState);

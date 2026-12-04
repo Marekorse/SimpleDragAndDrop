@@ -8,13 +8,13 @@ and preview elements. No dependencies, works with vanilla JS as well as with fra
 - ✨ Simple and fast initialization
 - 🏷️ Based on data-attributes
 - 🧱 Works with frameworks - the DOM is changed only by you, see [Drop](#-drop)
-- 🖱️ Mouse, touch and pen (Pointer Events), touch scrolling is kept thanks to `touchDelay`
+- 🖱️ Mouse, touch and pen (Pointer Events), touch scrolling can be kept with `touchDelay`
 - 🎬 Customizable animation duration
 - 🎨 Stylable dragged and preview elements
 - 🧲 Automatically scrolls the container when dragging items near the edges, making it easy to move them across long or overflowing lists.
 - 🔷 Written in TypeScript, types included
 
-> ℹ️ Only **vertical** lists are supported. Horizontal lists and grids are not supported yet.
+> ℹ️ Vertical lists, horizontal lists and grids (CSS grid, `flex-wrap`) are supported without any extra configuration.
 
 ## ⚙️ Installation
 
@@ -69,23 +69,24 @@ const simpleDragAndDrop = new SimpleDragAndDrop({
    previewElementStyle: {
       opacity: '20%'
    }, // Style for the preview placeholder
-   previewElementClass: 'border-4 border-blue-400' // Custom classes for the preview placeholder
-});
-
-simpleDragAndDrop.on('drop', ({ from, to }) => {
-   // Handle
+   previewElementClass: 'border-4 border-blue-400', // Custom classes for the preview placeholder
+   onDrop: ({ from, to }) => {
+      // Handle
+   }
 });
 ```
 
 ## 🎯 Drop
 
-While dragging, only a copy of the item moves. A new drag cannot start until the copy reaches the drop position. The original stays in its place hidden (`display: none`).
+While dragging, only a copy of the item moves. The copy is inserted right after the original item in its list
+(`position: fixed`), so it inherits the styles of the list (CSS variables, ancestor selectors, fonts). A new drag cannot start until the copy reaches the drop position. The original stays in its place hidden (`display: none`).
 When the copy reaches the drop position:
 
 1. the copy and the preview are removed, the original is shown again in its original place,
 2. `data-list-id` of the item is set to the target list,
 3. `applyMove(payload)` moves the item - **only when the position changed**,
-4. the `drop` event is emitted - **on every drop**, also when the position did not change.
+4. `onDrop(payload)` is called - **on every drop**, also when the position did not change,
+5. `onDragEnd(item)` is called.
 
 The default `applyMove` inserts the item in the DOM (`to.parent.insertBefore(item, to.before)`), so vanilla JS
 works without any extra code. In a framework (Vue, React, Angular...) pass your own `applyMove`,
@@ -95,9 +96,9 @@ update your data there and let the framework move the element.
 
 The drag is cancelled without a drop when `Escape` is pressed, when the browser takes over the pointer (`pointercancel`, e.g. a system gesture)
 or when `destroy()` is called during the drag. The item stays in its original place, `applyMove`
-is not called and the `dragCancel` event is emitted instead of `drop`.
+is not called, `onDragCancel` is called instead of `onDrop`, then `onDragEnd`.
 
-Payload of `applyMove` and the `drop` event:
+Payload of `applyMove` and `onDrop`:
 
 ```ts
 {
@@ -227,15 +228,18 @@ export function Board() {
 | `previewElementStyle`    | `object`      | Inline CSS styles applied to the preview placeholder.                       |
 | `previewElementClass`    | `string`      | CSS class(es) applied to the preview placeholder element.                   |
 | `dragThreshold`          | `number`      | Distance in pixels the pointer must move before dragging starts. Default: `5`. |
-| `touchDelay`             | `number`      | Touch only: time in ms the finger must be held on an item before it can be dragged. Moving the finger earlier scrolls the page. `0` = no delay, see the warning below. Default: `200`. |
+| `swapThreshold`          | `number`      | How far (`0`–`1`) the leading edge of the dragged item must cross a neighbouring item under the pointer before they swap. `0` = as soon as it touches, `0.5` = its center, `1` = its whole size. Default: `0.5`. |
+| `touchDelay`             | `number`      | Touch only: time in ms the finger must be held on an item before it can be dragged. Moving the finger earlier scrolls the page. `0` = no delay, see the warning below. Default: `100`. |
 | `mouseDelay`             | `number`      | Mouse and pen: time in ms the button must be held on an item before it can be dragged. Moving the pointer earlier cancels the drag. `0` = no delay. Default: `0`. |
 | `autoScrollSpeed`        | `number`      | Auto scroll speed in pixels per second. Default: `500`.                     |
 | `autoScrollThreshold`    | `number`      | Distance in pixels from the edge of the viewport or a scrollable container where auto scroll starts. Default: `50`. |
 | `applyMove`              | `function`    | Moves the dropped item, called only when the position changed. Default: inserts the item in the DOM. See [Drop](#-drop). |
+| `onDragStart` ... `onDragEnd` | `function` | Callbacks, see [Callbacks](#-callbacks).                                  |
 
-> ⚠️ **Touch devices:** do not set `touchDelay` to `0` unless you really need it. Without the delay every finger movement
+> ⚠️ **Touch devices:** the default `touchDelay` is only `100` ms. With a short or no delay almost every finger movement
 > that starts on an item drags it, so the page cannot be scrolled over the items and clicking inner elements
 > (buttons, links, inputs) becomes unreliable - a tap with a slight finger movement starts dragging instead of a click.
+> If the items cover a scrollable area, set `touchDelay` to e.g. `200`.
 
 
 
@@ -270,27 +274,39 @@ does not have to be a direct child of the list element. The id is updated automa
 
 | Method                     | Description                                                                 |
 |----------------------------|-----------------------------------------------------------------------------|
-| `on(event, listener)`      | Adds a listener for an event, see [Events](#-events).                       |
-| `init()`                   | Starts listening for drags on `root`, called by the constructor. After `destroy()` it enables dragging again, listeners have to be added again with `on`. |
-| `cancelDrag()`             | Cancels a running drag without a drop, `dragCancel` is emitted.             |
-| `destroy()`                | Stops listening for drags, cancels a running drag and removes all listeners added by `on`. Call it when the component is unmounted. |
+| `init()`                   | Starts listening for drags on `root`, called by the constructor. After `destroy()` it enables dragging again. |
+| `cancelDrag()`             | Cancels a running drag without a drop, `onDragCancel` and `onDragEnd` are called. |
+| `destroy()`                | Stops listening for drags and cancels a running drag. Call it when the component is unmounted. |
 
 > `clearEventListeners()` was renamed to `destroy()`.
 
 
-## ⚡ Events
+## ⚡ Callbacks
 
-| Event           | Args                         | Description                                                                 |
+Callbacks are passed in the options, all of them are optional.
+
+| Callback        | Argument                     | Description                                                                 |
 |-----------------|------------------------------|-----------------------------------------------------------------------------|
-| `dragStart`     | `ListItem`                   | Triggered when dragging starts on a list item.                              |
-| `dragOver`      | `ListItem`, `List` or `null` | Fired continuously while dragging. Useful for tracking position or target. `null` when the pointer is not over a list. |
-| `dragEnter`     | `ListItem` or `List`         | Triggered when a dragged item enters another `List` or `ListItem`.          |
-| `drop`          | `DropPayload`                | End of dragging, emitted on every drop after `applyMove`, also when the position did not change. See [Drop](#-drop). |
-| `dragCancel`    | `ListItem`                   | End of dragging without a drop (`Escape`, `pointercancel`, `cancelDrag()`, `destroy()`). The item stays in its original place. |
+| `onDragStart`   | `ListItem`                   | Dragging started on a list item.                                            |
+| `onDragEnter`   | `List`                       | The drop position changed (another index or another `List`).                  |
+| `onDragOver`    | `ListItem`, `List` or `null` | Called on every pointer move while dragging. `null` when the pointer is not over a list. |
+| `onDrop`        | `DropPayload`                | Dragging ended with a drop, called after `applyMove`, also when the position did not change. See [Drop](#-drop). |
+| `onDragCancel`  | `ListItem`                   | Dragging ended without a drop (`Escape`, `pointercancel`, `cancelDrag()`, `destroy()`). The item stays in its original place. |
+| `onDragEnd`     | `ListItem`                   | Dragging ended, called after `onDrop` as well as after `onDragCancel`. Use it for cleanup. |
 
-> `itemsUpdated` and `dragEnd` events were removed. Use `drop` instead, see [Drop](#-drop).
+```js
+new SimpleDragAndDrop({
+   root: 'board',
+   onDragStart: () => document.body.classList.add('is-dragging'),
+   onDragEnd: () => document.body.classList.remove('is-dragging'),
+   onDrop: ({ item, to }) => saveOrder(item.dataset.id, to.listId, to.index)
+});
+```
 
+An error thrown in a callback or in `applyMove` is reported (console, `window` `error` event) and does not interrupt the drag.
 
+> Migration: `on(event, listener)` was removed, pass the callbacks in the options instead
+> (`instance.on('drop', fn)` → `onDrop: fn`). `itemsUpdated` was removed, use `onDrop`.
 
 ## 📋 Requirements
 

@@ -1,16 +1,9 @@
-/** ----- Interfaces ----- **/
-
 export interface SimpleDragAndDropInterface {
-    /** start listening for drags on root, called by the constructor */
     init(): void;
 
-    /** stop listening for drags, a running drag is cancelled and all event listeners are removed */
     destroy(): void;
 
-    /** cancel a running drag without a drop */
     cancelDrag(): void;
-
-    on: EmitterInterface['on'];
 }
 
 export interface SDDOptionsInterface {
@@ -21,21 +14,18 @@ export interface SDDOptionsInterface {
     previewElementStyle?: Partial<CSSStyleDeclaration>;
     previewElementClass?: string;
     dragThreshold?: number;
-    /**
-     * Touch only: how long (ms) the finger must be held on an item before it can be dragged.
-     * Moving the finger earlier scrolls the page instead. 0 = drag starts immediately (scrolling over items is not possible).
-     */
+    swapThreshold?: number;
     touchDelay?: number;
-    /**
-     * Mouse and pen: how long (ms) the button must be held on an item before it can be dragged.
-     * Moving the pointer earlier cancels the drag. 0 = drag starts immediately.
-     */
     mouseDelay?: number;
-    /** auto scroll speed in px per second, default 500 */
     autoScrollSpeed?: number;
-    /** distance in px from the edge of the viewport or a scrollable container where auto scroll starts, default 50 */
     autoScrollThreshold?: number;
     applyMove?: (payload: DropPayload) => void;
+    onDragStart?: (item: HTMLElement) => void;
+    onDragEnter?: (target: HTMLElement) => void;
+    onDragOver?: (target: HTMLElement | null) => void;
+    onDrop?: (payload: DropPayload) => void;
+    onDragCancel?: (item: HTMLElement) => void;
+    onDragEnd?: (item: HTMLElement) => void;
 }
 
 export interface DropPosition {
@@ -53,7 +43,32 @@ export interface DropPayload {
     };
 }
 
-/** element position and size in the viewport */
+export interface PendingDragStart {
+    listItem: HTMLElement;
+    list: HTMLElement;
+    x: number;
+    y: number;
+    delayTimer: number | null;
+}
+
+export interface DraggedElementPosition {
+    offsetX: number;
+    offsetY: number;
+}
+
+export interface Point {
+    x: number;
+    y: number;
+}
+
+export type SDDCallbackName = 'onDragStart' | 'onDragEnter' | 'onDragOver' | 'onDrop' | 'onDragCancel' | 'onDragEnd';
+
+export type SDDCallbacks = Pick<SDDOptionsInterface, SDDCallbackName>;
+
+export type SDDCallbackData<K extends SDDCallbackName> = Parameters<NonNullable<SDDCallbacks[K]>>[0];
+
+export type SDDCallback<K extends SDDCallbackName> = (data: SDDCallbackData<K>) => void;
+
 export interface Rect {
     x: number;
     y: number;
@@ -61,37 +76,30 @@ export interface Rect {
     h: number;
 }
 
-/** inline style value with its priority (important) */
 export interface InlineStyleValue {
     value: string;
     priority: string;
 }
 
-/** inline styles of an element before the animator touched them */
 export interface OriginalInlineStyles {
     transform: InlineStyleValue;
     transition: InlineStyleValue;
 }
 
 export interface ElementsAnimatorInterface {
-    animationDuration: number;
-    animationAttribute: string;
-    isMovedAttribute: string;
-    ignoreAttribute: string;
+    readonly animationAttribute: string;
 
     isMoved(...el: HTMLElement[]): boolean;
 
-    removeAnimation(target: HTMLElement): void;
-
-    isInViewport(position: Rect): boolean;
-
-    animate(el: HTMLElement, x: number, y: number, after?: () => void): void;
+    animate(el: HTMLElement, x?: number, y?: number, after?: () => void): void;
 
     animateElementsMovement(elements: HTMLElement[], movement: () => void): void;
 }
 
 export type Axis = 'x' | 'y';
 export type Direction = 'f' | 'b';
+
+export type ScrollEdge = [Axis, Direction, boolean];
 
 export interface ScrollTarget {
     axis: Axis;
@@ -100,34 +108,7 @@ export interface ScrollTarget {
 }
 
 export interface AutoScrollerInterface {
-    speed?: number;
-    threshold?: number;
-
     shouldEnableAutoScroller(x: number, y: number, el?: Element | null): void;
 
-    getViewportScrollTarget(x: number, y: number, el: Element): ScrollTarget | null;
-
-    getContainerScrollTarget(x: number, y: number, el: Element): ScrollTarget | null;
-
-    isRootElement(element: Element): boolean;
-
-    isScrollable(axis: Axis, element: Element): boolean;
-
-    isScrolledToEnd(axis: Axis, direction: Direction, element: Element): boolean;
-
-    startScroller(axis: Axis, direction: Direction, scrollableElement: Element, distance: number): void;
-
     stopScroller(): void;
-}
-
-export interface EmitterInterface {
-    on(eventName: string, listener: (data: any) => void): void;
-
-    emit(eventName: string, data: any): void;
-
-    clear(): void;
-}
-
-export interface EmitterEventInterface {
-    [key: string]: ((data: any) => void)[];
 }
