@@ -16,6 +16,7 @@ import {
 import {
     Axis,
     DraggedElementPosition,
+    DragTransition,
     DropPayload,
     InlineStyleValue,
     ListAnimation,
@@ -30,6 +31,10 @@ import {
 } from './Interfaces';
 
 export type {
+    DragTransition,
+    DragTransitionContext,
+    DragTransitionKeyframes,
+    DragTransitionResult,
     DropPayload,
     DropPosition,
     ListAnimation,
@@ -37,6 +42,7 @@ export type {
     ListAnimationFunction,
     ListAnimationResult,
     ListAnimationType,
+    Point,
     Rect,
     SDDOptionsInterface
 } from './Interfaces';
@@ -48,6 +54,8 @@ export {listAnimations} from './ElementsAnimator';
     public readonly applyMove: (payload: DropPayload) => void;
     public readonly animationDuration: number;
     public readonly animation: ListAnimation;
+    public readonly dragStartTransition: DragTransition | null;
+    public readonly dragEndTransition: DragTransition | null;
     public readonly draggedElementStyle: Partial<CSSStyleDeclaration> | null;
     public readonly draggedElementClass: string;
     public readonly previewElementStyle: Partial<CSSStyleDeclaration> | null;
@@ -82,6 +90,7 @@ export {listAnimations} from './ElementsAnimator';
     private readonly listDropDisabledAttribute: string;
     private readonly listItemAttribute: string;
     private readonly listIdAttribute: string;
+    private readonly listFreeAttribute: string;
     private readonly autoScroller: AutoScroller;
     private readonly ignoreElementAttribute: string;
     private readonly elementsAnimator: ElementsAnimator;
@@ -94,6 +103,10 @@ export {listAnimations} from './ElementsAnimator';
     private containingBlockOffset: Point = {x: 0, y: 0};
     private containingBlockDirty: boolean = false;
     private readonly directionThreshold: number = 8;
+    private draggedElementSize: Point = {x: 0, y: 0};
+    private draggedElementOriginalCoordinates: Point | null = null;
+    private previewCoordinates: Point | null = null;
+    private freeListSize: {list: HTMLElement, x: number, y: number} | null = null;
     private readonly callbacks: SDDCallbacks;
 
     constructor(options: SDDOptionsInterface) {
@@ -108,6 +121,8 @@ export {listAnimations} from './ElementsAnimator';
         this.applyMove = options.applyMove ?? this.defaultApplyMove;
         this.animationDuration = options.animationDuration ?? 150;
         this.animation = options.animation ?? 'slide';
+        this.dragStartTransition = options.dragStartTransition ?? null;
+        this.dragEndTransition = options.dragEndTransition ?? null;
         this.previewElementStyle = options.previewElementStyle ?? null;
         this.previewElementClass = options.previewElementClass ?? '';
         this.draggedElementStyle = options.draggedElementStyle ?? null;
@@ -142,6 +157,7 @@ export {listAnimations} from './ElementsAnimator';
         this.listDropDisabledAttribute = 'data-list-drop-disabled';
         this.listItemAttribute = 'data-list-item';
         this.listIdAttribute = 'data-list-id';
+        this.listFreeAttribute = 'data-list-free';
         this.listItemActionBtnAttribute = 'data-list-item-action-btn';
         this.autoScroller = new AutoScroller(this.autoScrollSpeed, this.autoScrollThreshold);
         this.ignoreElementAttribute = 'data-el-ignore';
@@ -356,13 +372,19 @@ export {listAnimations} from './ElementsAnimator';
 
             this.previewElement = this.createPreviewElement(list, listItem);
             this.draggedElement = this.createDraggedElement(list, listItem, pendingDragStart.x, pendingDragStart.y);
+
+            if (this.isFreeList(list)) {
+                this.draggedElementOriginalCoordinates = this.getItemCoordinates(list, listItem);
+                this.setPreviewCoordinates(this.previewElement, this.draggedElementOriginalCoordinates);
+            }
+
             listItem.parentElement.insertBefore(this.previewElement, listItem);
 
             this.sourceElement = listItem;
             this.hideSourceElement(listItem);
 
-            // The copy stays in the original list so it inherits its styles (CSS variables, ancestor selectors, fonts).
             listItem.after(this.draggedElement);
+            this.runDragTransition(this.dragStartTransition, this.draggedElement, this.previewElement, listItem);
             this.containingBlockDirty = true;
             this.lastPointer = {x: pendingDragStart.x, y: pendingDragStart.y};
             this.runCallback('onDragStart', listItem);
@@ -402,7 +424,9 @@ export {listAnimations} from './ElementsAnimator';
                     ? sharedGroup === list.getAttribute(this.listSharedAttribute)
                     : list === this.previewElementOriginalList;
 
-                if (isShared && !list.hasAttribute(this.listDropDisabledAttribute)) {
+                if (isShared && !list.hasAttribute(this.listDropDisabledAttribute) && this.isFreeList(list)) {
+                    this.movePreviewInFreeList(previewElement, list, x, y);
+                } else if (isShared && !list.hasAttribute(this.listDropDisabledAttribute)) {
                     const listItems = this.searchListItems(list);
                     const otherItems = listItems.filter((el) => el !== previewElement);
                     const index = this.getDropIndex(item, listItems, otherItems, previewElement, draggedElement);
@@ -442,7 +466,6 @@ export {listAnimations} from './ElementsAnimator';
         const previewIndex = listItems.indexOf(previewElement);
 
         if (previewIndex === -1) {
-            // Entering another list: take the position of the item under the pointer.
             return targetIndex;
         }
 
@@ -461,7 +484,88 @@ export {listAnimations} from './ElementsAnimator';
         return direction < 0 && (axis === 'x' ? rect.left : rect.top) < point ? targetIndex : null;
     };
 
-    private movePreviewElement = (previewElement: HTMLElement, list: HTMLElement, otherItems: HTMLElement[], index: number): void => {
+    private isFreeList = (list: HTMLElement): boolean => list.hasAttribute(this.listFreeAttribute);
+
+    private toFreeListPoint = (list: HTMLElement, x: number, y: number): Point => {
+        const rect = list.getBoundingClientRect();
+
+        return {
+            x: x - rect.left - list.clientLeft + list.scrollLeft,
+            y: y - rect.top - list.clientTop + list.scrollTop
+        };
+    };
+
+    private getItemCoordinates = (list: HTMLElement, item: HTMLElement): Point => {
+        const style = getComputedStyle(item);
+        const left = parseFloat(style.left);
+        const top = parseFloat(style.top);
+
+        if (style.position === 'absolute' && Number.isFinite(left) && Number.isFinite(top)) {
+            return {x: left, y: top};
+        }
+
+        const rect = item.getBoundingClientRect();
+        const point = this.toFreeListPoint(list, rect.left - parseFloat(style.marginLeft), rect.top - parseFloat(style.marginTop));
+
+        return {x: Math.round(point.x), y: Math.round(point.y)};
+    };
+
+    private getFreeCoordinates = (list: HTMLElement, x: number, y: number): Point => {
+        const raw = this.toFreeListPoint(list, x - this.draggedElementPosition.offsetX, y - this.draggedElementPosition.offsetY);
+
+        if (this.freeListSize?.list !== list) {
+            this.freeListSize = {list, x: list.scrollWidth, y: list.scrollHeight};
+        }
+
+        const step = parseFloat(list.getAttribute(this.listFreeAttribute) ?? '');
+        const size = this.freeListSize;
+        const fit = (value: number, max: number): number => {
+            if (step > 0) {
+                value = Math.round(value / step) * step;
+                max = Math.floor(max / step) * step;
+            }
+
+            return Math.round(Math.min(Math.max(value, 0), Math.max(max, 0)));
+        };
+
+        return {
+            x: fit(raw.x, size.x - this.draggedElementSize.x),
+            y: fit(raw.y, size.y - this.draggedElementSize.y)
+        };
+    };
+
+    private setPreviewCoordinates = (previewElement: HTMLElement, coordinates: Point | null): void => {
+        this.previewCoordinates = coordinates;
+
+        if (coordinates) {
+            previewElement.style.position = 'absolute';
+            previewElement.style.left = `${coordinates.x}px`;
+            previewElement.style.top = `${coordinates.y}px`;
+        } else {
+            previewElement.style.removeProperty('position');
+            previewElement.style.removeProperty('left');
+            previewElement.style.removeProperty('top');
+        }
+    };
+
+    private movePreviewInFreeList = (previewElement: HTMLElement, list: HTMLElement, x: number, y: number): void => {
+        const listItems = this.searchListItems(list);
+        const otherItems = listItems.filter((el) => el !== previewElement);
+        const coordinates = this.getFreeCoordinates(list, x, y);
+        const entering = list !== this.previewElementList;
+
+        if (entering || listItems[listItems.length - 1] !== previewElement) {
+            this.movePreviewElement(previewElement, list, otherItems, otherItems.length, coordinates);
+
+            if (entering) {
+                this.runCallback('onDragEnter', list);
+            }
+        } else if (coordinates.x !== this.previewCoordinates?.x || coordinates.y !== this.previewCoordinates?.y) {
+            this.setPreviewCoordinates(previewElement, coordinates);
+        }
+    };
+
+    private movePreviewElement = (previewElement: HTMLElement, list: HTMLElement, otherItems: HTMLElement[], index: number, coordinates: Point | null = null): void => {
         const previewElementList = this.previewElementList as HTMLElement;
         const previewElementListItems = this.searchListItems(previewElementList);
         const previewElementIndex = previewElementListItems.indexOf(previewElement);
@@ -479,6 +583,8 @@ export {listAnimations} from './ElementsAnimator';
             } else {
                 list.prepend(previewElement);
             }
+
+            this.setPreviewCoordinates(previewElement, coordinates);
         });
 
         previewElement.setAttribute(this.listIdAttribute, String(list.getAttribute(this.listAttribute)));
@@ -500,24 +606,71 @@ export {listAnimations} from './ElementsAnimator';
         const previewElementList = this.previewElementList as HTMLElement;
         const previewElementOriginalList = this.previewElementOriginalList as HTMLElement;
         const draggedElementOriginalIndex = this.draggedElementOriginalIndex as number;
+        const coordinates = {from: this.draggedElementOriginalCoordinates, to: this.previewCoordinates};
 
         if (draggedElement && sourceElement && previewElement) {
-            // The preview jumps to its final place, so the drop position is exact for any list animation.
             this.elementsAnimator.cancel(previewElement);
 
-            if (this.animationDuration !== 0) {
-                const position = getLayoutPosition(previewElement);
-                const margins = getMargins(previewElement);
+            const finish = (): void => {
+                this.finishDrop(previewElement, draggedElement, sourceElement, previewElementList, previewElementOriginalList, draggedElementOriginalIndex, coordinates);
+            };
 
-                const offset = this.containingBlockOffset;
+            const position = getLayoutPosition(previewElement);
+            const margins = getMargins(previewElement);
+            const offset = this.containingBlockOffset;
+            const transitions = this.runDragTransition(this.dragEndTransition, draggedElement, previewElement, sourceElement);
 
-                this.elementsAnimator.animate(draggedElement, position.x - margins.x - offset.x, position.y - margins.y - offset.y, () => {
-                    this.finishDrop(previewElement, draggedElement, sourceElement, previewElementList, previewElementOriginalList, draggedElementOriginalIndex);
+            const finishAfterTransitions = (): void => {
+                if (transitions.length === 0) {
+                    finish();
+                    return;
+                }
+
+                Promise.allSettled(transitions.map((animation) => animation.finished)).then(() => {
+                    if (this.draggedElement === draggedElement) {
+                        finish();
+                    }
                 });
+            };
+
+            if (this.animationDuration !== 0) {
+                this.elementsAnimator.animate(draggedElement, position.x - margins.x - offset.x, position.y - margins.y - offset.y, finishAfterTransitions);
             } else {
-                this.finishDrop(previewElement, draggedElement, sourceElement, previewElementList, previewElementOriginalList, draggedElementOriginalIndex);
+                finishAfterTransitions();
             }
         }
+    };
+
+    private runDragTransition = (transition: DragTransition | null, dragged: HTMLElement, preview: HTMLElement, item: HTMLElement): Animation[] => {
+        if (!transition) {
+            return [];
+        }
+
+        const animations: Animation[] = [];
+
+        try {
+            const result = transition({dragged, preview, item, duration: this.animationDuration});
+
+            for (const [element, frames] of [[dragged, result?.dragged], [preview, result?.preview]] as const) {
+                if (!frames) {
+                    continue;
+                }
+
+                const keyframes = Array.isArray(frames) ? frames : frames.keyframes;
+                const options = Array.isArray(frames) ? undefined : frames.options;
+
+                animations.push(element.animate(keyframes, {
+                    duration: this.animationDuration,
+                    easing: 'ease',
+                    fill: 'forwards',
+                    ...options
+                }));
+            }
+        } catch (error) {
+            console.error('[SimpleDragAndDrop] drag transition failed.', error);
+        }
+
+        return animations;
     };
 
     private hideSourceElement = (sourceElement: HTMLElement): void => {
@@ -545,14 +698,15 @@ export {listAnimations} from './ElementsAnimator';
         sourceElement: HTMLElement,
         previewElementList: HTMLElement,
         previewElementOriginalList: HTMLElement,
-        draggedElementOriginalIndex: number
+        draggedElementOriginalIndex: number,
+        coordinates: {from: Point | null, to: Point | null}
     ): DropPayload => {
         const toIndex = this.searchListItems(previewElementList).indexOf(previewElement);
         const parent = previewElement.parentElement as HTMLElement;
         let before = previewElement.nextSibling;
 
-        if (before === sourceElement) {
-            before = sourceElement.nextSibling;
+        while (before === sourceElement || before === draggedElement) {
+            before = before.nextSibling;
         }
 
         const payload: DropPayload = {
@@ -560,12 +714,14 @@ export {listAnimations} from './ElementsAnimator';
             from: {
                 list: previewElementOriginalList,
                 listId: String(previewElementOriginalList.getAttribute(this.listAttribute)),
-                index: draggedElementOriginalIndex
+                index: draggedElementOriginalIndex,
+                coordinates: coordinates.from
             },
             to: {
                 list: previewElementList,
                 listId: String(previewElementList.getAttribute(this.listAttribute)),
                 index: toIndex,
+                coordinates: coordinates.to,
                 parent: parent,
                 before: before
             }
@@ -578,7 +734,9 @@ export {listAnimations} from './ElementsAnimator';
         this.showSourceElement(sourceElement);
         this.resetDraggingState();
 
-        if (payload.from.listId !== payload.to.listId || payload.from.index !== payload.to.index) {
+        const moved = payload.from.coordinates?.x !== payload.to.coordinates?.x || payload.from.coordinates?.y !== payload.to.coordinates?.y;
+
+        if (payload.from.listId !== payload.to.listId || payload.from.index !== payload.to.index || moved) {
             try {
                 this.applyMove(payload);
             } catch (error) {
@@ -593,7 +751,19 @@ export {listAnimations} from './ElementsAnimator';
     };
 
     private defaultApplyMove = (payload: DropPayload): void => {
-        payload.to.parent.insertBefore(payload.item, payload.to.before);
+        const {item, from, to} = payload;
+
+        to.parent.insertBefore(item, to.before);
+
+        if (to.coordinates) {
+            item.style.position = 'absolute';
+            item.style.left = `${to.coordinates.x}px`;
+            item.style.top = `${to.coordinates.y}px`;
+        } else if (from.coordinates) {
+            item.style.removeProperty('position');
+            item.style.removeProperty('left');
+            item.style.removeProperty('top');
+        }
     };
 
     private createDraggedElement = (list: HTMLElement, target: HTMLElement, x: number, y: number): HTMLElement => {
@@ -618,6 +788,12 @@ export {listAnimations} from './ElementsAnimator';
         draggedElement.setAttribute(this.ignoreElementAttribute, '');
 
         const rect: DOMRect = targetRect;
+        const style = getComputedStyle(target);
+        this.draggedElementSize = {
+            x: rect.width + parseFloat(style.marginLeft) + parseFloat(style.marginRight),
+            y: rect.height + parseFloat(style.marginTop) + parseFloat(style.marginBottom)
+        };
+
         draggedElement.style.setProperty('box-sizing', 'border-box', 'important');
         draggedElement.style.setProperty('width', `${rect.width}px`, 'important');
         draggedElement.style.setProperty('height', `${rect.height}px`, 'important');
@@ -713,20 +889,22 @@ export {listAnimations} from './ElementsAnimator';
 
         this.containingBlockOffset = {x: 0, y: 0};
         this.containingBlockDirty = false;
+
+        this.draggedElementSize = {x: 0, y: 0};
+        this.draggedElementOriginalCoordinates = null;
+        this.previewCoordinates = null;
+        this.freeListSize = null;
     };
 
-    /**
-     * The copy is `position: fixed` inside the list. When an ancestor has `transform`, `filter`, `contain`...
-     * it becomes the containing block instead of the viewport, so its origin must be subtracted.
-     * Measured at drag start and after scrolling (the containing block can move with a scroll container).
-     */
     private updateContainingBlockOffset = (draggedElement: HTMLElement): void => {
-        draggedElement.style.transform = 'none';
+        draggedElement.style.translate = 'none';
 
         const rect = draggedElement.getBoundingClientRect();
         const margins = getMargins(draggedElement);
+        const left = rect.left + rect.width / 2 - draggedElement.offsetWidth / 2;
+        const top = rect.top + rect.height / 2 - draggedElement.offsetHeight / 2;
 
-        this.containingBlockOffset = {x: rect.left - margins.x, y: rect.top - margins.y};
+        this.containingBlockOffset = {x: left - margins.x, y: top - margins.y};
         this.containingBlockDirty = false;
     };
 
@@ -734,7 +912,7 @@ export {listAnimations} from './ElementsAnimator';
         const {offsetX, offsetY} = this.draggedElementPosition;
         const offset = this.containingBlockOffset;
 
-        draggedElement.style.transform = `translate(${x - offsetX - offset.x}px, ${y - offsetY - offset.y}px)`;
+        draggedElement.style.translate = `${x - offsetX - offset.x}px ${y - offsetY - offset.y}px`;
     };
 
     private searchList = (listId: string): HTMLElement | null => {

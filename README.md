@@ -15,6 +15,7 @@ and preview elements. No dependencies, works with vanilla JS as well as with fra
 - 🔷 Written in TypeScript, types included
 
 > ℹ️ Vertical lists, horizontal lists and grids (CSS grid, `flex-wrap`) are supported without any extra configuration.
+> Items can also be placed anywhere in a container by coordinates, see [Free placement](#-free-placement).
 
 ## ⚙️ Installation
 
@@ -104,9 +105,10 @@ Payload of `applyMove` and `onDrop`:
 ```ts
 {
   item: HTMLElement,                  // the original list item
-  from: { list, listId, index },      // where the item was dragged from
+  from: { list, listId, index, coordinates }, // where the item was dragged from
   to: {
-    list, listId, index,              // where the item was dropped, index without the dragged item
+    list, listId, index, coordinates, // where the item was dropped, index without the dragged item
+                                      // coordinates: { x, y } in a free list, otherwise null
     parent: HTMLElement,              // element the item should be inserted into
     before: Node | null               // node the item should be inserted before, null = append
   }
@@ -216,6 +218,28 @@ export function Board() {
 
 
 
+## 📍 Free placement
+
+A list with `data-list-free` is not ordered: an item is dropped exactly where its copy is, and other items do not move.
+
+```html
+<div data-list="board" data-list-free="20" style="position: relative; height: 400px">
+   <div data-list-item data-list-id="board" style="position: absolute; left: 20px; top: 40px">Note</div>
+</div>
+```
+
+- The list must be a positioned element (`position: relative`). Its items should be `position: absolute` and have a fixed width.
+- `to.coordinates` are the `left` and `top` of the item in px, relative to the padding box of the list (its scroll included).
+  The item stays inside the list.
+- The value of `data-list-free` is an optional snap step in px, e.g. `data-list-free="20"`. Without a value there is no snapping.
+- The dropped item is moved to the end of the list, so it is on top of the other items.
+- The default `applyMove` sets `position: absolute`, `left` and `top`. When the item moves from a free list into an ordinary list, it removes these inline styles.
+  Free lists can be combined with ordinary lists by `data-list-shared`.
+- A drop only to other coordinates also counts as a change, so `applyMove` is called.
+- `index` in a free list is the stacking order of the items (the last one is on top).
+- `onDragEnter` is called when the preview enters a free list, moves inside it are reported only by `onDragOver`.
+- Transforms of the list (e.g. `scale` for zoom) are not taken into account.
+
 ## 📦 Options
 
 #### Instance options
@@ -225,6 +249,8 @@ export function Board() {
 | `root`                   | `string`      | **Required.** Id of the element the instance is mounted on. Dragging starts only inside it and only lists inside it are used. Instances can be nested, lists and items belong to the instance with the nearest root (the root gets the `data-sdd-root` attribute). |
 | `animationDuration`      | `number`      | Duration of the reorder animation in milliseconds. Default: `150`.          |
 | `animation`              | `string` \| `function` | How the items move when the list changes: `'slide'`, `'fade'`, `'scale'`, `'bounce'`, `'rotate'`, `'blur'` or your own function, see [Animations](#-animations). Default: `'slide'`. |
+| `dragStartTransition`    | `function`    | Animation of the dragged copy and the preview when dragging starts, see [Drag transitions](#-drag-transitions). |
+| `dragEndTransition`      | `function`    | Animation of the dragged copy and the preview when the item is dropped, see [Drag transitions](#-drag-transitions). |
 | `draggedElementStyle`    | `object`      | Inline CSS styles applied to the dragged element.                           |
 | `draggedElementClass`    | `string`      | CSS class(es) applied to the dragged element.                               |
 | `previewElementStyle`    | `object`      | Inline CSS styles applied to the preview placeholder.                       |
@@ -302,6 +328,45 @@ new SimpleDragAndDrop({
 });
 ```
 
+## ✨ Drag transitions
+
+`dragStartTransition` and `dragEndTransition` animate the dragged copy and the preview, you decide what they do.
+Use them e.g. to lift the copy when it is picked up and to return it to the look of the item when it is dropped,
+so replacing the copy with the item at the end is not visible.
+
+- `dragStartTransition` runs right after the copy and the preview are created.
+- `dragEndTransition` runs when the item is dropped, at the same time as the copy flies to its place.
+  The drop (`applyMove`, `onDrop`, `onDragEnd`) waits until the flight and these animations are finished.
+  It does not run when the drag is cancelled.
+
+```js
+new SimpleDragAndDrop({
+   root: 'board',
+   animationDuration: 250,
+   dragStartTransition: () => ({
+      dragged: [
+         { scale: 1, rotate: '0deg', boxShadow: '0 1px 2px rgba(0, 0, 0, .1)' },
+         { scale: 1.05, rotate: '-2deg', boxShadow: '0 16px 32px rgba(0, 0, 0, .25)' }
+      ],
+      preview: [{ opacity: 0 }, { opacity: 1 }]
+   }),
+   dragEndTransition: () => ({
+      // one keyframe = from the current value to this one
+      dragged: [{ scale: 1, rotate: '0deg', boxShadow: '0 1px 2px rgba(0, 0, 0, .1)' }],
+      preview: { keyframes: [{ opacity: 0 }], options: { duration: 150 } }
+   })
+});
+```
+
+The function gets `{ dragged, preview, item, duration }` (the copy, the preview, the original item and `animationDuration`)
+and returns `{ dragged?, preview? }`, each an array of keyframes or `{ keyframes, options }`.
+Default options are `{ duration: animationDuration, easing: 'ease', fill: 'forwards' }`, so the start look stays during the drag.
+Return `null` to skip the transition.
+
+- Do not animate the `translate` property of the copy, it holds its position. `transform`, `scale` and `rotate` are applied around the center of the copy.
+- Do not animate the size of the preview (`scale`, `width`...), it is used to find the drop position.
+- Inline styles and `!important` declarations in CSS win over the animations, keep the animated properties in normal CSS rules.
+
 ## 🏷️ Data attributes
 
 #### List
@@ -313,6 +378,7 @@ new SimpleDragAndDrop({
 | `data-list-has-action-btn`  | ⚠️ No    | —        | Items can be dragged only by their action button (drag handle). Must be used in combination with `data-list-item-action-btn`. |
 | `data-list-drop-disabled`   | ⚠️ No    | —        | Disables dropping into the list.                                                                                       |
 | `data-list-drag-disabled`   | ⚠️ No    | —        | Disables dragging items from the list.                                                                                 |
+| `data-list-free`            | ⚠️ No    | `number` | Items are dropped by coordinates instead of by order, the optional value is a snap step in px. See [Free placement](#-free-placement). |
 
 
 
@@ -371,6 +437,7 @@ An error thrown in a callback or in `applyMove` is reported (console, `window` `
 
 - No dependencies.
 - A browser with Pointer Events support (all current browsers).
+- The dragged copy is moved by the CSS `translate` property (Chrome 104+, Safari 14.1+, Firefox 72+).
 - Written in TypeScript, type definitions are included in the package.
 
 ## 📄 License

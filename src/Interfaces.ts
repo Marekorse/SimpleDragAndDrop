@@ -10,6 +10,8 @@ export interface SDDOptionsInterface {
     root: string;
     animationDuration?: number;
     animation?: ListAnimation;
+    dragStartTransition?: DragTransition;
+    dragEndTransition?: DragTransition;
     draggedElementStyle?: Partial<CSSStyleDeclaration>;
     draggedElementClass?: string;
     previewElementStyle?: Partial<CSSStyleDeclaration>;
@@ -33,6 +35,7 @@ export interface DropPosition {
     list: HTMLElement;
     listId: string;
     index: number;
+    coordinates: Point | null;
 }
 
 export interface DropPayload {
@@ -85,32 +88,39 @@ export interface InlineStyleValue {
 export type ListAnimationType = 'slide' | 'fade' | 'scale' | 'bounce' | 'rotate' | 'blur';
 
 export interface ListAnimationContext {
-    /** The element whose position changed. */
     element: HTMLElement;
-    /** Position before the change (viewport coordinates). */
     from: Rect;
-    /** Position after the change (viewport coordinates). */
     to: Rect;
-    /** Horizontal offset from the new position to the old one (`from.x - to.x`). */
     deltaX: number;
-    /** Vertical offset from the new position to the old one (`from.y - to.y`). */
     deltaY: number;
-    /** Own computed `transform` of the element (`'none'` when it has none), compose it into your keyframes to keep it. */
     transform: string;
-    /** The `animationDuration` option. */
     duration: number;
 }
 
 export interface ListAnimationResult {
     keyframes: Keyframe[];
-    /** Overrides the default options `{duration: animationDuration, easing: 'ease'}`. */
     options?: KeyframeAnimationOptions;
 }
 
-/** Returns keyframes for the Web Animations API (`element.animate`), or `null` to skip the element. */
 export type ListAnimationFunction = (context: ListAnimationContext) => Keyframe[] | ListAnimationResult | null;
 
 export type ListAnimation = ListAnimationType | ListAnimationFunction;
+
+export interface DragTransitionContext {
+    dragged: HTMLElement;
+    preview: HTMLElement;
+    item: HTMLElement;
+    duration: number;
+}
+
+export type DragTransitionKeyframes = Keyframe[] | ListAnimationResult;
+
+export interface DragTransitionResult {
+    dragged?: DragTransitionKeyframes;
+    preview?: DragTransitionKeyframes;
+}
+
+export type DragTransition = (context: DragTransitionContext) => DragTransitionResult | null | undefined;
 
 export interface ElementsAnimatorInterface {
     isMoved(...el: HTMLElement[]): boolean;
