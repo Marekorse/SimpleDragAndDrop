@@ -1,111 +1,159 @@
-import {ElementsAnimatorInterface, OriginalInlineStyles, Rect} from './Interfaces';
+import {
+    ElementsAnimatorInterface,
+    ListAnimation,
+    ListAnimationFunction,
+    ListAnimationType,
+    Rect
+} from './Interfaces';
 import {getActualPosition} from './Helpers';
+
+const composeTransform = (value: string, transform: string): string => {
+    return transform && transform !== 'none' ? `${value} ${transform}` : value;
+};
+
+/** Built-in animations of the items whose position changed in a list. */
+export const listAnimations: Record<ListAnimationType, ListAnimationFunction> = {
+    /** Items slide from the old position to the new one. */
+    slide: ({deltaX, deltaY, transform}) => [
+        {transform: composeTransform(`translate(${deltaX}px, ${deltaY}px)`, transform)},
+        {transform: composeTransform('translate(0px, 0px)', transform)}
+    ],
+
+    /** Items jump to the new position and fade in. */
+    fade: ({element}) => [
+        {opacity: 0},
+        {opacity: getComputedStyle(element).opacity}
+    ],
+
+    /** Items slide to the new position and shrink slightly halfway. */
+    scale: ({deltaX, deltaY, transform}) => [
+        {transform: composeTransform(`translate(${deltaX}px, ${deltaY}px) scale(1)`, transform)},
+        {transform: composeTransform(`translate(${deltaX / 2}px, ${deltaY / 2}px) scale(0.9)`, transform), offset: 0.5},
+        {transform: composeTransform('translate(0px, 0px) scale(1)', transform)}
+    ],
+
+    /** Items slide to the new position and overshoot it slightly. */
+    bounce: ({deltaX, deltaY, transform}) => ({
+        keyframes: [
+            {transform: composeTransform(`translate(${deltaX}px, ${deltaY}px)`, transform)},
+            {transform: composeTransform('translate(0px, 0px)', transform)}
+        ],
+        options: {easing: 'cubic-bezier(.34, 1.8, .64, 1)'}
+    }),
+
+    /** Items slide to the new position and tilt in the direction of the movement halfway. */
+    rotate: ({deltaX, deltaY, transform}) => {
+        const angle = Math.sign(deltaY || deltaX) * -6;
+
+        return [
+            {transform: composeTransform(`translate(${deltaX}px, ${deltaY}px) rotate(0deg)`, transform)},
+            {transform: composeTransform(`translate(${deltaX / 2}px, ${deltaY / 2}px) rotate(${angle}deg)`, transform), offset: 0.5},
+            {transform: composeTransform('translate(0px, 0px) rotate(0deg)', transform)}
+        ];
+    },
+
+    /** Items slide to the new position blurred and semi-transparent. */
+    blur: ({element, deltaX, deltaY, transform}) => [
+        {transform: composeTransform(`translate(${deltaX}px, ${deltaY}px)`, transform), filter: 'blur(4px)', opacity: 0.4},
+        {transform: composeTransform('translate(0px, 0px)', transform), filter: 'blur(0px)', opacity: getComputedStyle(element).opacity}
+    ]
+};
+
+const resolveAnimation = (animation: ListAnimation): ListAnimationFunction => {
+    if (typeof animation === 'function') {
+        return animation;
+    }
+
+    if (animation in listAnimations) {
+        return listAnimations[animation];
+    }
+
+    console.warn(`[SimpleDragAndDrop] unknown animation "${animation}", "slide" is used instead.`);
+
+    return listAnimations.slide;
+};
 
 export class ElementsAnimator implements ElementsAnimatorInterface {
     private readonly animationDuration: number;
-    public readonly animationAttribute: string;
-    private readonly isMovedAttribute: string;
+    private readonly listAnimation: ListAnimationFunction;
     private readonly ignoreAttribute: string;
-
-    private readonly originalStyles = new WeakMap<HTMLElement, OriginalInlineStyles>();
+    private readonly animations = new WeakMap<HTMLElement, Animation>();
 
     constructor(
-        animationDuration: number = 500,
-        ignoreAttribute: string = 'data-el-ignore',
-        animationAttribute: string = 'data-el-animation-att',
-        isMovedAttribute: string = 'data-el-moved-att'
+        animationDuration: number = 150,
+        animation: ListAnimation = 'slide',
+        ignoreAttribute: string = 'data-el-ignore'
     ) {
         this.animationDuration = animationDuration;
-        this.animationAttribute = animationAttribute;
-        this.isMovedAttribute = isMovedAttribute;
+        this.listAnimation = resolveAnimation(animation);
         this.ignoreAttribute = ignoreAttribute;
     }
 
     isMoved = (...el: HTMLElement[]): boolean => {
-        let moved = false;
-
-        el.forEach((el) => {
-            if (el.hasAttribute(this.isMovedAttribute)) {
-                moved = true;
-            }
-        });
-
-        return moved;
+        return el.some((element) => this.animations.has(element));
     };
 
-    private saveOriginalStyles = (el: HTMLElement): void => {
-        if (this.originalStyles.has(el)) {
-            return;
-        }
+    /** Stops the running animation of the element, its `after` callback is not called. */
+    cancel = (el: HTMLElement): void => {
+        const animation = this.animations.get(el);
 
-        this.originalStyles.set(el, {
-            transform: {
-                value: el.style.getPropertyValue('transform'),
-                priority: el.style.getPropertyPriority('transform')
-            },
-            transition: {
-                value: el.style.getPropertyValue('transition'),
-                priority: el.style.getPropertyPriority('transition')
+        if (animation) {
+            this.animations.delete(el);
+            animation.cancel();
+        }
+    };
+
+    private track = (el: HTMLElement, animation: Animation, after?: () => void): void => {
+        this.animations.set(el, animation);
+
+        animation.addEventListener('finish', () => {
+            if (this.animations.get(el) === animation) {
+                this.animations.delete(el);
             }
+
+            after?.();
         });
     };
 
-    private removeAnimation = (target: HTMLElement): void => {
-        const original = this.originalStyles.get(target);
+    /** Moves the element from its current inline transform to `translate3d(x, y)`. */
+    animate = (el: HTMLElement, x: number = 0, y: number = 0, after?: () => void): void => {
+        this.cancel(el);
 
-        if (!original) {
+        const from = el.style.transform || 'none';
+        const to = `translate3d(${x}px, ${y}px, 0px)`;
+
+        if (this.animationDuration <= 0) {
+            el.style.transform = to;
+            after?.();
             return;
         }
 
-        target.style.setProperty('transition', original.transition.value, original.transition.priority);
-        target.style.setProperty('transform', original.transform.value, original.transform.priority);
-        this.originalStyles.delete(target);
-    };
+        const animation = el.animate([{transform: from}, {transform: to}], {
+            duration: this.animationDuration,
+            easing: 'ease',
+            fill: 'forwards'
+        });
 
-    private getTransform = (el: HTMLElement, x: number, y: number): string => {
-        const originalTransform = this.originalStyles.get(el)?.transform.value;
-        const translate = `translate3d(${x}px, ${y}px, 0px)`;
-
-        return originalTransform && originalTransform !== 'none' ? `${translate} ${originalTransform}` : translate;
-    };
-
-    private getTransition = (el: HTMLElement): string => {
-        const originalTransition = this.originalStyles.get(el)?.transition.value;
-        const transition = `transform ${this.animationDuration}ms ease`;
-
-        return originalTransition ? `${originalTransition}, ${transition}` : transition;
+        this.track(el, animation, after);
     };
 
     private isInViewport = (position: Rect): boolean => {
         return position.x + position.w > 0 && position.x < window.innerWidth && position.y + position.h > 0 && position.y < window.innerHeight;
     };
 
-    animate = (el: HTMLElement, x: number = 0, y: number = 0, after?: () => void): void => {
-        el.setAttribute(this.isMovedAttribute, '');
-        el.style.transition = this.getTransition(el);
-        el.style.transform = this.getTransform(el, x, y);
-
-        if (el.hasAttribute(this.animationAttribute)) {
-            const animationState = Number(el.getAttribute(this.animationAttribute)!);
-            clearTimeout(animationState);
+    /** FLIP: measures the elements, runs `movement`, then animates every element whose position changed. */
+    animateElementsMovement = (elements: HTMLElement[], movement: () => void): void => {
+        if (this.animationDuration <= 0) {
+            movement();
+            return;
         }
 
-        const animation = setTimeout(() => {
-            this.removeAnimation(el);
-            el.removeAttribute(this.isMovedAttribute);
-            el.removeAttribute(this.animationAttribute);
-            after?.();
-        }, this.animationDuration);
-
-        el.setAttribute(this.animationAttribute, String(animation));
-    };
-
-    animateElementsMovement = (elements: HTMLElement[], movement: () => void): void => {
+        // Positions as they are visible now, including a running animation, so an interrupted animation continues smoothly.
         const oldPositions = elements.map((el) => getActualPosition(el));
 
         elements.forEach((el) => {
             if (!el.hasAttribute(this.ignoreAttribute)) {
-                this.removeAnimation(el);
+                this.cancel(el);
             }
         });
 
@@ -113,26 +161,49 @@ export class ElementsAnimator implements ElementsAnimatorInterface {
 
         const newPositions = elements.map((el) => getActualPosition(el));
 
-        const animatedElements = elements.filter((el, i) => {
-            const oldPosition = oldPositions[i];
-            const newPosition = newPositions[i];
+        elements.forEach((el, i) => {
+            const from = oldPositions[i];
+            const to = newPositions[i];
+            const deltaX = from.x - to.x;
+            const deltaY = from.y - to.y;
 
-            if (!this.isInViewport(oldPosition) && !this.isInViewport(newPosition)) {
-                return false;
+            if (el.hasAttribute(this.ignoreAttribute) || (deltaX === 0 && deltaY === 0)) {
+                return;
             }
 
-            this.saveOriginalStyles(el);
-            el.setAttribute(this.isMovedAttribute, '');
-            el.style.transform = this.getTransform(el, oldPosition.x - newPosition.x, oldPosition.y - newPosition.y);
+            if (!this.isInViewport(from) && !this.isInViewport(to)) {
+                return;
+            }
 
-            return true;
+            let result;
+
+            try {
+                result = this.listAnimation({
+                    element: el,
+                    from,
+                    to,
+                    deltaX,
+                    deltaY,
+                    transform: getComputedStyle(el).transform,
+                    duration: this.animationDuration
+                });
+            } catch (error) {
+                console.error('[SimpleDragAndDrop] animation function failed.', error);
+                return;
+            }
+
+            if (!result) {
+                return;
+            }
+
+            const keyframes = Array.isArray(result) ? result : result.keyframes;
+            const options = Array.isArray(result) ? undefined : result.options;
+
+            this.track(el, el.animate(keyframes, {
+                duration: this.animationDuration,
+                easing: 'ease',
+                ...options
+            }));
         });
-
-        if (animatedElements.length === 0) {
-            return;
-        }
-
-        document.body.offsetHeight;
-        animatedElements.forEach((el) => this.animate(el));
     };
 }

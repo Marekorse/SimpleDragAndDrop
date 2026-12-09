@@ -18,6 +18,7 @@ import {
     DraggedElementPosition,
     DropPayload,
     InlineStyleValue,
+    ListAnimation,
     PendingDragStart,
     Point,
     SDDCallback,
@@ -28,12 +29,25 @@ import {
     SimpleDragAndDropInterface
 } from './Interfaces';
 
-export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces';
+export type {
+    DropPayload,
+    DropPosition,
+    ListAnimation,
+    ListAnimationContext,
+    ListAnimationFunction,
+    ListAnimationResult,
+    ListAnimationType,
+    Rect,
+    SDDOptionsInterface
+} from './Interfaces';
+
+export {listAnimations} from './ElementsAnimator';
 
  export class SimpleDragAndDrop implements SimpleDragAndDropInterface {
     public readonly root: HTMLElement;
     public readonly applyMove: (payload: DropPayload) => void;
     public readonly animationDuration: number;
+    public readonly animation: ListAnimation;
     public readonly draggedElementStyle: Partial<CSSStyleDeclaration> | null;
     public readonly draggedElementClass: string;
     public readonly previewElementStyle: Partial<CSSStyleDeclaration> | null;
@@ -93,6 +107,7 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
 
         this.applyMove = options.applyMove ?? this.defaultApplyMove;
         this.animationDuration = options.animationDuration ?? 150;
+        this.animation = options.animation ?? 'slide';
         this.previewElementStyle = options.previewElementStyle ?? null;
         this.previewElementClass = options.previewElementClass ?? '';
         this.draggedElementStyle = options.draggedElementStyle ?? null;
@@ -130,7 +145,7 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
         this.listItemActionBtnAttribute = 'data-list-item-action-btn';
         this.autoScroller = new AutoScroller(this.autoScrollSpeed, this.autoScrollThreshold);
         this.ignoreElementAttribute = 'data-el-ignore';
-        this.elementsAnimator = new ElementsAnimator(this.animationDuration, this.ignoreElementAttribute);
+        this.elementsAnimator = new ElementsAnimator(this.animationDuration, this.animation, this.ignoreElementAttribute);
         this.callbacks = {
             onDragStart: options.onDragStart,
             onDragEnter: options.onDragEnter,
@@ -232,11 +247,8 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
             return;
         }
 
-        const animation = draggedElement.getAttribute(this.elementsAnimator.animationAttribute);
-
-        if (animation !== null) {
-            clearTimeout(Number(animation));
-        }
+        this.elementsAnimator.cancel(draggedElement);
+        this.elementsAnimator.cancel(previewElement);
 
         draggedElement.remove();
         previewElement.remove();
@@ -490,6 +502,9 @@ export type {DropPayload, DropPosition, SDDOptionsInterface} from './Interfaces'
         const draggedElementOriginalIndex = this.draggedElementOriginalIndex as number;
 
         if (draggedElement && sourceElement && previewElement) {
+            // The preview jumps to its final place, so the drop position is exact for any list animation.
+            this.elementsAnimator.cancel(previewElement);
+
             if (this.animationDuration !== 0) {
                 const position = getLayoutPosition(previewElement);
                 const margins = getMargins(previewElement);

@@ -9,6 +9,7 @@ export interface SimpleDragAndDropInterface {
 export interface SDDOptionsInterface {
     root: string;
     animationDuration?: number;
+    animation?: ListAnimation;
     draggedElementStyle?: Partial<CSSStyleDeclaration>;
     draggedElementClass?: string;
     previewElementStyle?: Partial<CSSStyleDeclaration>;
@@ -81,15 +82,40 @@ export interface InlineStyleValue {
     priority: string;
 }
 
-export interface OriginalInlineStyles {
-    transform: InlineStyleValue;
-    transition: InlineStyleValue;
+export type ListAnimationType = 'slide' | 'fade' | 'scale' | 'bounce' | 'rotate' | 'blur';
+
+export interface ListAnimationContext {
+    /** The element whose position changed. */
+    element: HTMLElement;
+    /** Position before the change (viewport coordinates). */
+    from: Rect;
+    /** Position after the change (viewport coordinates). */
+    to: Rect;
+    /** Horizontal offset from the new position to the old one (`from.x - to.x`). */
+    deltaX: number;
+    /** Vertical offset from the new position to the old one (`from.y - to.y`). */
+    deltaY: number;
+    /** Own computed `transform` of the element (`'none'` when it has none), compose it into your keyframes to keep it. */
+    transform: string;
+    /** The `animationDuration` option. */
+    duration: number;
 }
 
-export interface ElementsAnimatorInterface {
-    readonly animationAttribute: string;
+export interface ListAnimationResult {
+    keyframes: Keyframe[];
+    /** Overrides the default options `{duration: animationDuration, easing: 'ease'}`. */
+    options?: KeyframeAnimationOptions;
+}
 
+/** Returns keyframes for the Web Animations API (`element.animate`), or `null` to skip the element. */
+export type ListAnimationFunction = (context: ListAnimationContext) => Keyframe[] | ListAnimationResult | null;
+
+export type ListAnimation = ListAnimationType | ListAnimationFunction;
+
+export interface ElementsAnimatorInterface {
     isMoved(...el: HTMLElement[]): boolean;
+
+    cancel(el: HTMLElement): void;
 
     animate(el: HTMLElement, x?: number, y?: number, after?: () => void): void;
 

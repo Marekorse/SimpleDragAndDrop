@@ -61,6 +61,7 @@ import { SimpleDragAndDrop } from '@marekorse/simple-drag-and-drop';
 const simpleDragAndDrop = new SimpleDragAndDrop({
    root: 'board', // Id of the element the instance is mounted on (required)
    animationDuration: 150, // Animation duration in milliseconds
+   animation: 'slide', // How the list items move: 'slide', 'fade', 'scale', 'bounce', 'rotate', 'blur' or your own function
    draggedElementStyle: {
       opacity: '80%',
       border: '4px solid #FF0000'
@@ -223,6 +224,7 @@ export function Board() {
 |--------------------------|---------------|-----------------------------------------------------------------------------|
 | `root`                   | `string`      | **Required.** Id of the element the instance is mounted on. Dragging starts only inside it and only lists inside it are used. Instances can be nested, lists and items belong to the instance with the nearest root (the root gets the `data-sdd-root` attribute). |
 | `animationDuration`      | `number`      | Duration of the reorder animation in milliseconds. Default: `150`.          |
+| `animation`              | `string` \| `function` | How the items move when the list changes: `'slide'`, `'fade'`, `'scale'`, `'bounce'`, `'rotate'`, `'blur'` or your own function, see [Animations](#-animations). Default: `'slide'`. |
 | `draggedElementStyle`    | `object`      | Inline CSS styles applied to the dragged element.                           |
 | `draggedElementClass`    | `string`      | CSS class(es) applied to the dragged element.                               |
 | `previewElementStyle`    | `object`      | Inline CSS styles applied to the preview placeholder.                       |
@@ -242,6 +244,63 @@ export function Board() {
 > If the items cover a scrollable area, set `touchDelay` to e.g. `200`.
 
 
+
+## 🎬 Animations
+
+When the preview moves, the items whose position changed are animated (FLIP technique, Web Animations API).
+Choose one with the `animation` option, `animationDuration` sets the duration, `0` turns animations off.
+
+| Value     | Effect                                                      |
+|-----------|-------------------------------------------------------------|
+| `'slide'` | Items slide from the old position to the new one (default). |
+| `'fade'`  | Items jump to the new position and fade in.                 |
+| `'scale'` | Items slide to the new position and shrink slightly halfway.|
+| `'bounce'`| Items slide to the new position and overshoot it slightly. |
+| `'rotate'`| Items slide and tilt in the direction of the movement halfway. |
+| `'blur'`  | Items slide blurred and semi-transparent.                   |
+
+### Custom animation
+
+Pass a function that returns [keyframes](https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API/Keyframe_Formats)
+for `element.animate()`. It is called for every item whose position changed, **after** the item was moved to the new position.
+Return `null` to skip the item.
+
+```js
+new SimpleDragAndDrop({
+   root: 'board',
+   animationDuration: 300,
+   animation: ({ deltaX, deltaY, transform }) => ({
+      keyframes: [
+         { transform: `translate(${deltaX}px, ${deltaY}px) rotate(3deg)`, opacity: 0.5 },
+         { transform: transform === 'none' ? 'none' : transform, opacity: 1 }
+      ],
+      options: { easing: 'cubic-bezier(.2, .8, .2, 1)' } // optional, overrides { duration, easing: 'ease' }
+   })
+});
+```
+
+The function gets:
+
+| Property            | Description                                                                         |
+|---------------------|-------------------------------------------------------------------------------------|
+| `element`           | The item (or the preview placeholder) whose position changed.                       |
+| `from`, `to`        | Old and new position `{ x, y, w, h }` in viewport coordinates.                      |
+| `deltaX`, `deltaY`  | Offset from the new position to the old one - translate by it to start at the old place. |
+| `transform`         | Own computed `transform` of the element (`'none'` if it has none), compose it to keep it. |
+| `duration`          | The `animationDuration` option.                                                     |
+
+It can return an array of keyframes or `{ keyframes, options }`. The built-in animations are exported as
+`listAnimations`, so you can wrap them:
+
+```js
+import { SimpleDragAndDrop, listAnimations } from '@marekorse/simple-drag-and-drop';
+
+new SimpleDragAndDrop({
+   root: 'board',
+   // slide only vertically moved items, others just appear
+   animation: (context) => context.deltaY !== 0 ? listAnimations.slide(context) : null
+});
+```
 
 ## 🏷️ Data attributes
 
